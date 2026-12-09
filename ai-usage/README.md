@@ -33,7 +33,7 @@ WSL에서 `ccusage`만 돌리면 **작년 12월부터 올해 6월까지가 통�
 `/mnt/c/.../.claude`를 가리키면 **더 적게 찾는다** — 4월 27일부터, Claude만.
 Windows가 직접 해석하면 2025년 12월부터, Codex까지 나온다.
 
-**2026-12-09부터 이 로그는 Claude Code 전용이다.** 로컬 소스는 `ccusage claude daily --json` 만 읽는다. ccusage 20+ 의 `ccusage daily` 는 Codex·Gemini·Hermes 등 찾은 에이전트를 전부 한 행에 합치는데, 그쪽은 개인 계정이라 업무 기록에 섞이면 안 된다. 12-07 하루치에 섞여 들어갔던 gpt-5 행은 제거하고 Claude 값으로 다시 받았다(`daily_models.csv.bak-20261209` 가 제거 전 백업).
+**2026-12-09부터 이 로그는 Claude Code 전용이다.** 로컬 소스는 기본값 `--agent claude` 로 `ccusage claude daily --json` 만 읽는다. ccusage 20+ 의 `ccusage daily` 는 Codex·Gemini·Hermes 등 찾은 에이전트를 전부 한 행에 합치는데, 그쪽은 개인 계정이라 업무 기록에 섞이면 안 된다. 12-07 하루치에 섞여 들어갔던 gpt-5 행은 제거하고 Claude 값으로 다시 받았다(`daily_models.csv.bak-20261209` 가 제거 전 백업).
 
 ## 데이터
 
@@ -82,3 +82,17 @@ systemctl --user list-timers ai-usage.timer
 
 `~/ai-usage/`의 내용물은 **개인 사용량·비용 데이터**다. 이 리포지터리는 공개이므로
 데이터는 절대 여기에 두지 말 것 — 도구만 여기, 데이터는 홈 디렉터리에.
+
+## 집(개인) 머신에서 — Codex 전용으로
+
+개인 작업은 GPT 계정의 Codex 로 하므로 집에서는 반대로 Codex 만 기록한다. 같은 스크립트를 `--agent codex` 로 돌리면 된다.
+`ai-usage.service` 의 ExecStart 에 붙여서 설치:
+
+```
+ExecStart=%h/project/tools/ai-usage/daily_usage.sh --agent codex --artifact %h/ai-usage/artifact.html
+```
+
+- 회사 노트북: `--agent claude` (기본값). 집: `--agent codex`. 두 CSV 는 머신별로 따로 있으므로 섞이지 않는다.
+- `--agent all` 은 ccusage 가 찾은 모든 에이전트를 합치는 옛 동작이며 기록 분리를 깨므로 쓰지 않는다.
+- `qa-log` 는 Claude 트랜스크립트 전용이라 집에서는 설치하지 않는다.
+

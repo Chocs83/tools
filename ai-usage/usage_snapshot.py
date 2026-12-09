@@ -67,13 +67,16 @@ def _run(cmd, cwd=None, env=None, timeout=900):
     return rows, None
 
 
+AGENT = "claude"      # set from --agent; which ccusage section the local source reads
+
+
 def source_local():
     """This machine.  A real binary first, then npx without a network install."""
     attempts = []
     # `ccusage daily` (v20+) merges every agent it can find -- Codex, Gemini,
     # Hermes, ... -- into one row.  Only Claude Code belongs in this log (the
     # other agents are personal accounts), so ask for the Claude section alone.
-    sub = ["claude", "daily", "--json"]
+    sub = ([] if AGENT == "all" else [AGENT]) + ["daily", "--json"]
     exe = shutil.which("ccusage")
     if exe and not exe.startswith("/mnt/"):        # a Windows shim is not runnable here
         attempts.append([exe, *sub])
@@ -387,12 +390,17 @@ def main():
     ap.add_argument("--data-dir", default=os.path.expanduser("~/ai-usage"))
     ap.add_argument("--only", metavar="SOURCE", action="append",
                     help="restrict to these sources (repeatable)")
+    ap.add_argument("--agent", default="claude", choices=["claude", "codex", "all"],
+                    help="which ccusage section the local source reads "
+                         "(default claude; the home/personal machine uses codex)")
     ap.add_argument("--no-html", action="store_true")
     ap.add_argument("--artifact", metavar="PATH",
                     help="also write a body-only page for publishing as an Artifact")
     ap.add_argument("--print", dest="show", action="store_true",
                     help="print the monthly table to stdout")
     a = ap.parse_args()
+    global AGENT
+    AGENT = a.agent
 
     os.makedirs(a.data_dir, exist_ok=True)
     today = date.today().isoformat()
@@ -420,7 +428,7 @@ def main():
                 "cache_create": r.get("cacheCreationTokens", 0),
                 "cache_read": r.get("cacheReadTokens", 0),
                 "total_tokens": r.get("totalTokens", 0),
-                "agents": " ".join(sorted((r.get("metadata") or {}).get("agents") or ["claude"])),
+                "agents": " ".join(sorted((r.get("metadata") or {}).get("agents") or [AGENT])),
                 "models": " ".join(sorted(r.get("modelsUsed", []) or [])),
             }
             for b in r.get("modelBreakdowns", []) or []:
