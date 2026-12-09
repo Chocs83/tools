@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 가장 최근 스크린샷(~/사진/Screenshots)을 Ksnip 로 열어 주석(화살표·글자·형광펜·흐림·번호)을 단다.
+# 가장 최근 스크린샷(~/사진/스크린샷)을 Ksnip 로 열어 주석(화살표·글자·형광펜·흐림·번호)을 단다.
 # Super+Shift+E 에 묶어 쓴다. Ksnip 안에서 Ctrl+C = 클립보드 복사, Ctrl+S = 저장(원본 덮어씀).
 # 인자로 파일을 주면 그 파일을 연다.
-d="$HOME/사진/Screenshots"
+d="$HOME/사진/스크린샷"
 f="${1:-$(ls -t "$d"/*.png 2>/dev/null | head -1)}"
 [ -n "$f" ] || { notify-send "snip-annotate" "스크린샷 폴더에 파일이 없음"; exit 1; }
 exec flatpak run org.ksnip.ksnip -e "$f"
