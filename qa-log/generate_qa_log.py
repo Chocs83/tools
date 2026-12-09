@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Claude Code 세션 트랜스크립트에서 사용자 질문/요청 원문을 뽑아
+"""Claude Code · Codex CLI 세션 트랜스크립트에서 사용자 질문/요청 원문을 뽑아
 프로젝트별 · ISO 주 단위 마크다운 문서로 저장한다.
+
+소스:
+  - Claude Code: ~/.claude/projects/*/*.jsonl
+  - Codex CLI:   ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl  ($CODEX_HOME 우선)
+  둘 다 같은 프로젝트(작업 경로 basename)로 합쳐지며, Codex 메시지는 원문에 `codex` 표식이 붙는다.
 
 출력: ~/qa-log/<프로젝트명>/YYYY-Www.md
       한 파일 안에 [요약] → [메시지 원문] 순서로 함께 들어간다.
@@ -24,7 +29,12 @@ import json, glob, datetime, collections, re, os, sys, argparse
 HOME = os.path.expanduser("~")
 OUT_ROOT = os.path.join(HOME, "qa-log")
 PROJECTS_DIR = os.path.join(HOME, ".claude", "projects")
+CODEX_SESSIONS = os.path.join(os.environ.get("CODEX_HOME", os.path.join(HOME, ".codex")), "sessions")
 KST = datetime.timezone(datetime.timedelta(hours=9))
+
+# 자기 자신 제외: weekly_qa_log.sh 가 ~/qa-log 에서 claude 를 헤드리스로 돌리므로
+# 그 세션이 "qa-log" 프로젝트로 쌓인다. 내용은 요약 지시 프롬프트라 기록 가치가 없다.
+EXCLUDE_PROJECTS = {"qa-log"}
 WD = ["월", "화", "수", "목", "금", "토", "일"]
 
 SUM_BEGIN = "<!-- SUMMARY:BEGIN -->"
@@ -123,9 +133,95 @@ def collect(tdir):
                 if key in seen:
                     continue
                 seen.add(key)
-                entries.append((dt, txt))
+                entries.append((dt, txt, "claude"))
     entries.sort(key=lambda x: x[0])
     return entries
+
+
+# Codex 가 user 역할로 주입하는 것들(권한 블록, AGENTS.md 재주입, 스킬 본문, 환경 컨텍스트)
+CODEX_BAD = (
+    "<permissions instructions", "# AGENTS.md instructions for", "<skill>",
+    "<user_instructions>", "<environment_context>", "<turn_aborted", "<app-context",
+    "<system-reminder",
+)
+
+
+def project_name_from_cwd(cwd):
+    cwd = (cwd or "").rstrip("/")
+    if not cwd:
+        return "unknown"
+    if cwd == HOME.rstrip("/"):
+        return "home"
+    return os.path.basename(cwd) or "root"
+
+
+def _codex_text(payload):
+    """response_item/message(user) 의 input_text 들을 합친다. 없으면 None."""
+    c = payload.get("content")
+    if isinstance(c, str):
+        txt = c
+    elif isinstance(c, list):
+        txt = " ".join(b.get("text", "") for b in c
+                       if isinstance(b, dict) and b.get("type") in ("input_text", "text"))
+    else:
+        return None
+    txt = txt.strip()
+    if not txt or txt.startswith(BAD) or txt.startswith(CODEX_BAD):
+        return None
+    first = txt.splitlines()[0].strip()
+    if re.fullmatch(r"/[a-zA-Z][\w:-]*(\s.*)?", first) and len(txt) < 40 and "\n" not in txt:
+        return None
+    return txt
+
+
+def collect_codex(root):
+    """Codex rollout 들 → {프로젝트: [(datetime, 본문, 'codex')]}.
+
+    형식은 비공식이라 방어적으로 읽는다. 사용자 메시지는 response_item/message/role=user 를
+    우선 쓰고, 그게 하나도 없는 옛 파일만 event_msg/user_message 로 대체한다(둘은 서로 복제본).
+    레거시 포크 파일은 두 번째 session_meta 뒤에 부모 기록이 그대로 붙으므로 거기서 끊는다.
+    """
+    out = collections.defaultdict(list)
+    files = sorted(glob.glob(os.path.join(root, "**", "rollout-*.jsonl"), recursive=True))
+    for fn in files:
+        cwd, metas = None, 0
+        primary, mirror = [], []
+        with open(fn, errors="replace") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                t = d.get("type")
+                p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+                if t == "session_meta":
+                    metas += 1
+                    if metas > 1:
+                        break
+                    cwd = p.get("cwd") or d.get("cwd")
+                    continue
+                ts = d.get("timestamp")
+                if not ts:
+                    continue
+                if t == "response_item" and p.get("type") == "message" and p.get("role") == "user":
+                    txt = _codex_text(p)
+                    if txt:
+                        primary.append((ts, txt))
+                elif t == "event_msg" and p.get("type") == "user_message":
+                    txt = _codex_text({"content": p.get("message", "")})
+                    if txt:
+                        mirror.append((ts, txt))
+        entries = primary or mirror
+        if not entries:
+            continue
+        proj = project_name_from_cwd(cwd) if cwd else "unknown"
+        for ts, txt in entries:
+            try:
+                dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(KST)
+            except Exception:
+                continue
+            out[proj].append((dt, txt, "codex"))
+    return out
 
 
 def existing_count(path):
@@ -185,24 +281,25 @@ def render(proj, monday, msgs, summary):
     L += [SUM_END, "", "---", "",
           "## 2. 메시지 원문", "",
           "> 시간순 자동 추출. 시스템 주입(`isMeta`)·명령 출력·슬래시 명령·"
-          "자동요약·세션 포크 중복은 제외.", "",
+          "자동요약·세션 포크 중복은 제외. Codex CLI 메시지는 `codex` 표식.", "",
           RAW_BEGIN, ""]
 
     curday = None
-    for dt, txt in msgs:
+    for dt, txt, *src in msgs:
         day = dt.date()
         if day != curday:
             curday = day
             L += [f"### {day} ({WD[day.weekday()]})", ""]
         t = dt.strftime("%H:%M")
+        tag = f" `{src[0]}`" if src and src[0] != "claude" else ""
         body = txt.strip()
         if "\n" in body:
             head, *rest = body.split("\n")
-            L.append(f"- **{t}** — {head}")
+            L.append(f"- **{t}**{tag} — {head}")
             for r in rest:
                 L.append(f"  {r}" if r.strip() else "")
         else:
-            L.append(f"- **{t}** — {body}")
+            L.append(f"- **{t}**{tag} — {body}")
     L.append("")
     return "\n".join(L)
 
@@ -230,7 +327,7 @@ def write_project_index(proj, pdir, rows):
     """rows: [(weekfile, n, oneline)] 오름차순"""
     L = [
         f"# {proj} — QA 로그 색인", "",
-        "Claude Code 작업 중 사용자가 보낸 질문/요청을 **ISO 주 단위**로 정리한 기록. "
+        "Claude Code · Codex CLI 작업 중 사용자가 보낸 질문/요청을 **ISO 주 단위**로 정리한 기록. "
         "타임스탬프는 KST.", "",
         "각 주 문서는 `요약` → `메시지 원문` 순서로 한 파일에 담겨 있다.", "",
         "- 자동 생성: 매주 월요일 (systemd user timer `qa-log.timer`, "
@@ -250,7 +347,7 @@ def write_root_index(projects):
     """projects: [(proj, week_count, msg_count, latest_week)]"""
     L = [
         "# QA 로그", "",
-        "Claude Code로 작업하면서 내가 보낸 질문/요청을 프로젝트별 · 주 단위로 모아둔 곳.", "",
+        "Claude Code · Codex CLI 로 작업하면서 내가 보낸 질문/요청을 프로젝트별 · 주 단위로 모아둔 곳.", "",
         "```",
         "~/qa-log/<프로젝트명>/YYYY-Www.md   ← 요약 + 메시지 원문 (한 파일)",
         "```", "",
@@ -271,7 +368,7 @@ def write_root_index(projects):
         "",
         "## 동작",
         "",
-        "1. `generate_qa_log.py` 가 `~/.claude/projects/*/ *.jsonl` 에서 내 메시지만 뽑아",
+        "1. `generate_qa_log.py` 가 `~/.claude/projects/*/ *.jsonl` 과 `~/.codex/sessions/**/rollout-*.jsonl` 에서 내 메시지만 뽑아",
         "   프로젝트별 · ISO 주 단위로 원문 섹션을 쓴다. **진행 중인 이번 주는 건너뛴다.**",
         "2. 요약이 비어 있는 주 문서는 `weekly_qa_log.sh` 가 `claude -p` 로 채운다.",
         "3. 이미 채워진 요약은 그대로 보존되고 원문만 갱신된다(여러 번 돌려도 안전).",
@@ -286,19 +383,25 @@ def main():
     ap.add_argument("--project", help="프로젝트 이름 하나만 처리")
     ap.add_argument("--list-todo", action="store_true",
                     help="요약 미작성 파일 경로만 출력(생성도 함께 수행)")
-    ap.add_argument("--transcript-dir", help="트랜스크립트 폴더 직접 지정")
+    ap.add_argument("--transcript-dir", help="Claude 트랜스크립트 폴더 직접 지정")
+    ap.add_argument("--codex-dir", default=CODEX_SESSIONS,
+                    help=f"Codex rollout 루트 (기본 {CODEX_SESSIONS})")
+    ap.add_argument("--no-codex", action="store_true", help="Codex 세션은 읽지 않는다")
     args = ap.parse_args()
 
     if args.transcript_dir:
         tdirs = [os.path.expanduser(args.transcript_dir)]
-    else:
-        if not os.path.isdir(PROJECTS_DIR):
-            print(f"[에러] 트랜스크립트 루트가 없습니다: {PROJECTS_DIR}", file=sys.stderr)
-            sys.exit(1)
+    elif os.path.isdir(PROJECTS_DIR):
         tdirs = [d for d in sorted(glob.glob(os.path.join(PROJECTS_DIR, "*")))
                  if os.path.isdir(d) and glob.glob(os.path.join(d, "*.jsonl"))]
-    if not tdirs:
-        print(f"[에러] 세션 트랜스크립트를 찾지 못했습니다: {PROJECTS_DIR}", file=sys.stderr)
+    else:
+        tdirs = []
+    codex_dir = None if args.no_codex else os.path.expanduser(args.codex_dir)
+    if codex_dir and not os.path.isdir(codex_dir):
+        codex_dir = None
+    if not tdirs and not codex_dir:
+        print(f"[에러] 세션 트랜스크립트를 찾지 못했습니다: {PROJECTS_DIR}, {CODEX_SESSIONS}",
+              file=sys.stderr)
         sys.exit(1)
 
     this_monday = (datetime.datetime.now(KST).date()
@@ -308,18 +411,27 @@ def main():
     by_proj = collections.defaultdict(list)
     for tdir in tdirs:
         by_proj[project_name(tdir)] += collect(tdir)
+    if codex_dir:
+        n = 0
+        for proj, entries in collect_codex(codex_dir).items():
+            by_proj[proj] += entries
+            n += len(entries)
+        if n:
+            print(f"codex: {n}건 ({codex_dir})", file=sys.stderr)
 
     todos, index_rows, skipped = [], [], []
     for proj in sorted(by_proj):
         if args.project and proj != args.project:
             continue
+        if proj in EXCLUDE_PROJECTS and not args.project:
+            continue
         entries = sorted(set(by_proj[proj]), key=lambda x: x[0])
         weeks = collections.defaultdict(list)
-        for dt, txt in entries:
+        for dt, txt, src in entries:
             monday = dt.date() - datetime.timedelta(days=dt.weekday())
             if monday >= this_monday:      # 진행 중인 이번 주는 제외
                 continue
-            weeks[monday].append((dt, txt))
+            weeks[monday].append((dt, txt, src))
         if not weeks:
             continue
 

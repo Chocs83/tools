@@ -83,16 +83,15 @@ systemctl --user list-timers ai-usage.timer
 `~/ai-usage/`의 내용물은 **개인 사용량·비용 데이터**다. 이 리포지터리는 공개이므로
 데이터는 절대 여기에 두지 말 것 — 도구만 여기, 데이터는 홈 디렉터리에.
 
-## 집(개인) 머신에서 — Codex 전용으로
+## 집(개인) 머신에서 — 전부 기록
 
-개인 작업은 GPT 계정의 Codex 로 하므로 집에서는 반대로 Codex 만 기록한다. 같은 스크립트를 `--agent codex` 로 돌리면 된다.
-`ai-usage.service` 의 ExecStart 에 붙여서 설치:
+집에서는 개인 GPT 계정의 Codex 를 주로 쓰지만 Claude 로 돌아올 수도 있으니 **찾은 에이전트를 전부** 기록한다.
+`ai-usage.service` 의 ExecStart 에 `--agent all` 을 붙여 설치:
 
 ```
-ExecStart=%h/project/tools/ai-usage/daily_usage.sh --agent codex --artifact %h/ai-usage/artifact.html
+ExecStart=%h/project/tools/ai-usage/daily_usage.sh --agent all --artifact %h/ai-usage/artifact.html
 ```
 
-- 회사 노트북: `--agent claude` (기본값). 집: `--agent codex`. 두 CSV 는 머신별로 따로 있으므로 섞이지 않는다.
-- `--agent all` 은 ccusage 가 찾은 모든 에이전트를 합치는 옛 동작이며 기록 분리를 깨므로 쓰지 않는다.
-- `qa-log` 는 Claude 트랜스크립트 전용이라 집에서는 설치하지 않는다.
-
+- 회사 노트북: `--agent claude` (기본값, 업무 기록만). 집: `--agent all`. CSV 는 머신별로 따로 있으므로 섞이지 않는다.
+- `agents` 열에 그날 쓴 에이전트(`claude codex` 등)가 남는다.
+- `qa-log` 도 집에서는 Claude·Codex 둘 다 읽는다 (`../qa-log/README.md`).
