@@ -70,12 +70,16 @@ def _run(cmd, cwd=None, env=None, timeout=900):
 def source_local():
     """This machine.  A real binary first, then npx without a network install."""
     attempts = []
+    # `ccusage daily` (v20+) merges every agent it can find -- Codex, Gemini,
+    # Hermes, ... -- into one row.  Only Claude Code belongs in this log (the
+    # other agents are personal accounts), so ask for the Claude section alone.
+    sub = ["claude", "daily", "--json"]
     exe = shutil.which("ccusage")
     if exe and not exe.startswith("/mnt/"):        # a Windows shim is not runnable here
-        attempts.append([exe, "daily", "--json"])
+        attempts.append([exe, *sub])
     if shutil.which("npx"):
-        attempts.append(["npx", "--no-install", "ccusage", "daily", "--json"])
-        attempts.append(["npx", "ccusage", "daily", "--json"])
+        attempts.append(["npx", "--no-install", "ccusage", *sub])
+        attempts.append(["npx", "ccusage", *sub])
     for cmd in attempts:
         rows, err = _run(cmd)
         if rows:
@@ -407,7 +411,7 @@ def main():
         ok.add(name)
         print(f"  {name}: {len(rows)} days {note}")
         for r in rows:
-            d = r["period"]
+            d = r.get("period") or r["date"]      # `claude daily` says "date"
             new_d[(d, name)] = {
                 "date": d, "source": name,
                 "cost_usd": f"{r.get('totalCost', 0):.4f}",
@@ -416,7 +420,7 @@ def main():
                 "cache_create": r.get("cacheCreationTokens", 0),
                 "cache_read": r.get("cacheReadTokens", 0),
                 "total_tokens": r.get("totalTokens", 0),
-                "agents": " ".join(sorted((r.get("metadata") or {}).get("agents", []) or [])),
+                "agents": " ".join(sorted((r.get("metadata") or {}).get("agents") or ["claude"])),
                 "models": " ".join(sorted(r.get("modelsUsed", []) or [])),
             }
             for b in r.get("modelBreakdowns", []) or []:

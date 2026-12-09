@@ -33,6 +33,8 @@ WSL에서 `ccusage`만 돌리면 **작년 12월부터 올해 6월까지가 통�
 `/mnt/c/.../.claude`를 가리키면 **더 적게 찾는다** — 4월 27일부터, Claude만.
 Windows가 직접 해석하면 2025년 12월부터, Codex까지 나온다.
 
+**2026-12-09부터 이 로그는 Claude Code 전용이다.** 로컬 소스는 `ccusage claude daily --json` 만 읽는다. ccusage 20+ 의 `ccusage daily` 는 Codex·Gemini·Hermes 등 찾은 에이전트를 전부 한 행에 합치는데, 그쪽은 개인 계정이라 업무 기록에 섞이면 안 된다. 12-07 하루치에 섞여 들어갔던 gpt-5 행은 제거하고 Claude 값으로 다시 받았다(`daily_models.csv.bak-20261209` 가 제거 전 백업).
+
 ## 데이터
 
 리포지터리 밖 `~/ai-usage/`에 쌓인다:
